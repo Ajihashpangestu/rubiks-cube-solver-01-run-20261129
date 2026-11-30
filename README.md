@@ -6,7 +6,7 @@
 
 A deterministic Node 22 Rubik's Cube solver for make.fun's Rubik's Cube solver bounty. It answers every `/input/<id>/cube.txt` with `/output/<id>/solution.txt` in the half-turn metric.
 
-The solver builds Kociemba two-phase first solutions for the cube and its inverse across the three cube axes, then repeatedly searches those views for shorter solutions. Search is budgeted by nodes, never by the clock, so repeated runs produce identical output.
+The solver builds Kociemba two-phase first solutions for the cube and its inverse across the three cube axes, then searches each view in one node-budgeted pass, with a second deeper pass for the hardest cubes. Search is budgeted by nodes, never by the clock, so repeated runs produce identical output.
 
 ## Run it
 

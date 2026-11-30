@@ -12,8 +12,10 @@ import { initTables, solve as baseSolve } from './twophase.mjs';
 
 const INPUT_DIR = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-const PER_CUBE_BUDGET = 80000000;
-const PER_CALL_CAP = 5000000;
+const PASS1_BUDGET = 12000000;
+const PASS2_BUDGET = 20000000;
+const PASS2_VIEWS = 2;
+const PASS2_MIN_LEN = 20;
 
 function invCube(c) {
   const inv = new Cube();
@@ -87,8 +89,8 @@ function firstSolution(cube) {
 
 function solveCube(facelets) {
   const cube = Cube.fromFacelets(facelets);
-  if (cube === null) return [];
-  if (cube.isSolved()) return [];
+  if (cube === null) return { moves: [], views: [], cube: null, bestLen: 0 };
+  if (cube.isSolved()) return { moves: [], views: [], cube, bestLen: 0 };
   const views = [];
   const addView = (label, vc, map) => {
     if (!vc) return;
@@ -112,31 +114,51 @@ function solveCube(facelets) {
       bestLen = mapped.length;
     }
   }
-  if (best === null) return firstSolution(cube) ?? [];
+  if (best === null) return { moves: firstSolution(cube) ?? [], views, cube, bestLen: 99 };
 
-  let spent = 0;
+  // Pass 1: one call per view. The budget completes phase-1 enumeration through depth 12,
+  // so pass 2 can resume at depth 13 without re-enumerating shallower leaves.
   for (const v of views) {
-    while (spent < PER_CUBE_BUDGET && bestLen > 15) {
-      const cap = Math.min(PER_CUBE_BUDGET - spent, PER_CALL_CAP);
-      const r = baseSolve(v.vc.clone(), { maxLength: bestLen - 1, nodes: cap });
-      spent += r.nodes;
-      if (!r.moves) break;
-      const mapped = v.map(r.moves);
-      if (cube.clone().apply(mapped).isSolved() && mapped.length < bestLen) {
-        best = mapped;
-        bestLen = mapped.length;
-      } else {
-        break;
-      }
+    if (bestLen <= 15) break;
+    const r = baseSolve(v.vc.clone(), { maxLength: bestLen - 1, nodes: PASS1_BUDGET });
+    if (!r.moves) continue;
+    const mapped = v.map(r.moves);
+    if (cube.clone().apply(mapped).isSolved() && mapped.length < bestLen) {
+      best = mapped;
+      bestLen = mapped.length;
     }
   }
-  return best;
+  return { moves: best, views, cube, bestLen };
+}
+
+function improveCube(rec) {
+  const { views, cube } = rec;
+  let best = rec.moves;
+  let bestLen = rec.bestLen;
+  for (const v of views.slice(0, PASS2_VIEWS)) {
+    if (bestLen <= 15) break;
+    const r = baseSolve(v.vc.clone(), { maxLength: bestLen - 1, nodes: PASS2_BUDGET, minD1: 12 });
+    if (!r.moves) continue;
+    const mapped = v.map(r.moves);
+    if (cube.clone().apply(mapped).isSolved() && mapped.length < bestLen) {
+      best = mapped;
+      bestLen = mapped.length;
+    }
+  }
+  rec.moves = best;
+  rec.bestLen = bestLen;
 }
 
 initTables();
+const records = [];
 for (const id of readdirSync(INPUT_DIR).sort()) {
   const facelets = readFileSync(join(INPUT_DIR, id, 'cube.txt'), 'utf8').trim();
-  const moves = solveCube(facelets);
-  mkdirSync(join(OUTPUT_DIR, id), { recursive: true });
-  writeFileSync(join(OUTPUT_DIR, id, 'solution.txt'), moves.map(moveName).join(' ') + '\n');
+  records.push({ id, ...solveCube(facelets) });
+}
+for (const rec of records) {
+  if (rec.bestLen >= PASS2_MIN_LEN) improveCube(rec);
+}
+for (const rec of records) {
+  mkdirSync(join(OUTPUT_DIR, rec.id), { recursive: true });
+  writeFileSync(join(OUTPUT_DIR, rec.id, 'solution.txt'), rec.moves.map(moveName).join(' ') + '\n');
 }
