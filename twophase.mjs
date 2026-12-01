@@ -345,6 +345,7 @@ export function solve(cube, { maxLength = 22, nodes = Infinity, first = false, m
   let bestLen = maxLength + 1;
   let spent = 0;
   let stop = false;
+  let leafCount = 0;
 
   const SF = T.sliceFlip;
   const ST = T.sliceTwist;
@@ -415,6 +416,7 @@ export function solve(cube, { maxLength = 22, nodes = Infinity, first = false, m
     const urtodf = TMERGE[urtoul * 336 + ubtodf];
     const last = d1 === 0 ? 6 : (path[d1 - 1] / 3) | 0;
     const d2min = dist2(urtodf, urftodlf, frtobr, parity);
+    leafCount++;
     for (let d2 = d2min; d1 + d2 < bestLen; d2++) {
       if (phase2(d1, d2, urtodf, urftodlf, frtobr, parity, last)) {
         best = Array.from(path.subarray(0, d1 + d2));
@@ -499,6 +501,6 @@ export function solve(cube, { maxLength = 22, nodes = Infinity, first = false, m
     phase1(0, d1, flip0, twist0, slice0, 6);
     if (!stop) completedD1 = d1;
   }
-  return { moves: best, nodes: Math.min(spent, nodes), completedD1, exhausted: !stop };
+  return { moves: best, nodes: Math.min(spent, nodes), completedD1, exhausted: !stop, leafCount };
 }
 export { T, COORD, N_SLICE1, N_SLICE2, PARITY_MOVE, MOVES2, IN_MOVES2, NEXT1, NEXT2, cornerParity };

@@ -12,7 +12,7 @@ import { initTables, solve as baseSolve } from './twophase.mjs';
 
 const INPUT_DIR = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-const TOTAL_NODES = 98000000;
+const TOTAL_NODES = 82000000;
 const STAGE1_NODES = 60000;
 const CHUNK0 = 6000000;
 const CHUNK_MAX = 128000000;
@@ -162,6 +162,9 @@ function solveCube(facelets) {
 }
 
 function applyResult(rec, v, r) {
+  v.leafCount = (v.leafCount ?? 0) + (r.leafCount ?? 0);
+  v.nodesSpent = (v.nodesSpent ?? 0) + r.nodes;
+  v.bestNextD1 = Math.max(v.bestNextD1 ?? 0, r.completedD1 + 1);
   if (r.exhausted) v.done = true;
   else v.nextD1 = Math.max(v.nextD1, r.completedD1 + 1);
   if (r.moves) {
@@ -202,6 +205,11 @@ function improveAll(records) {
     const budget = Math.min(st.chunk, TOTAL_NODES - spent);
     const r = baseSolve(task.make(), { maxLength: rec.bestLen - 1 - (task.map.pre ?? 0), nodes: budget, minD1: st.nextD1, stopAt: stopAt - (task.map.pre ?? 0), orderMode: task.om });
     spent += r.nodes;
+    const tv = rec.views.find((x) => x.label === task.key.split(':')[0]);
+    if (tv) {
+      tv.leafCount = (tv.leafCount ?? 0) + (r.leafCount ?? 0);
+      tv.bestNextD1 = Math.max(tv.bestNextD1 ?? 0, r.completedD1 + 1);
+    }
     if (r.exhausted) st.done = true;
     else {
       if (r.completedD1 < st.nextD1) st.chunk = Math.min(st.chunk * 2, CHUNK_MAX);
@@ -255,25 +263,84 @@ for (const id of readdirSync(INPUT_DIR).sort()) {
 }
 improveAll(records);
 {
-  let reserve = 18000000;
-  for (const rec of records.slice().sort((a, b) => b.bestLen - a.bestLen || a.id.localeCompare(b.id))) {
-    if (reserve <= 0) break;
-    if (rec.bestLen < 18) continue;
-    for (const label of ['inv', 'rl', 'rlinv', 'orig']) {
-      if (reserve <= 0 || rec.bestLen < 18) break;
-      const v = rec.views.find((x) => x.label === label);
-      if (!v) continue;
-      const budget = Math.min(6000000, reserve);
-      const r = baseSolve(v.vc.clone(), { maxLength: rec.bestLen - 1, nodes: budget, stopAt: 17, orderMode: 5 });
-      reserve -= r.nodes;
-      if (r.moves) {
-        const mapped = v.map(r.moves);
-        if (rec.cube.clone().apply(mapped).isSolved() && mapped.length < rec.bestLen) {
-          rec.moves = mapped;
-          rec.bestLen = mapped.length;
-        }
+  // Concentrated phase. Pass 1: each hard record gets one chunk on its deepest-progressed view
+  // (cheapest route to the next length down). Pass 2: fresh-probe the core views, rank by leaf
+  // density, and pour budget into the top views in level-sized chunks, prioritizing views that
+  // completed a phase-1 level with their last chunk.
+  let conc = 40000000;
+  const CORE = ['orig', 'inv', 'rl', 'rlinv', 'fb', 'fbinv', 'mir', 'mirinv', 'mirrl', 'mirrlinv', 'mirfb', 'mirfbinv'];
+  const applyConc = (rec, v, r) => {
+    v.leafCount = (v.leafCount ?? 0) + (r.leafCount ?? 0);
+    v.nodesSpent = (v.nodesSpent ?? 0) + r.nodes;
+    v.bestNextD1 = Math.max(v.bestNextD1 ?? 0, r.completedD1 + 1);
+    if (r.moves) {
+      const mapped = v.map(r.moves);
+      if (rec.cube.clone().apply(mapped).isSolved() && mapped.length < rec.bestLen) {
+        rec.moves = mapped;
+        rec.bestLen = mapped.length;
       }
     }
+  };
+  const runConc = (rec, v, budget, maxLength, stopAt) => {
+    if (conc <= 0 || rec.bestLen <= stopAt) return { nodes: 0, progressed: false };
+    const before = v.bestNextD1 ?? 0;
+    const r = baseSolve(v.vc.clone(), { maxLength, nodes: Math.min(budget, conc), minD1: before, stopAt, orderMode: 0 });
+    conc -= r.nodes;
+    applyConc(rec, v, r);
+    return { nodes: r.nodes, progressed: (v.bestNextD1 ?? 0) > before };
+  };
+  const hardRecs = records.filter((r) => r.bestLen >= 18).sort((a, b) => b.bestLen - a.bestLen || a.id.localeCompare(b.id));
+  for (const rec of hardRecs) {
+    const v = rec.views.filter((x) => CORE.includes(x.label)).sort((a, b) => (b.bestNextD1 ?? 0) - (a.bestNextD1 ?? 0) || a.firstLen - b.firstLen || a.label.localeCompare(b.label))[0];
+    if (v) runConc(rec, v, 5000000, rec.bestLen - 1, rec.bestLen - 1);
+    if (conc <= 0) break;
+  }
+  const probed = new Map();
+  const probeRec = (rec) => {
+    if (probed.has(rec.id)) return probed.get(rec.id);
+    const dens = new Map();
+    for (const label of CORE) {
+      const v = rec.views.find((x) => x.label === label);
+      if (!v || conc <= 0) continue;
+      const r = baseSolve(v.vc.clone(), { maxLength: 17, nodes: Math.min(300000, conc), orderMode: 5, stopAt: 17 });
+      conc -= r.nodes;
+      dens.set(label, r.leafCount / Math.max(1, r.nodes));
+      applyConc(rec, v, r);
+    }
+    const ranked = CORE.filter((l) => dens.has(l)).sort((a, b) => dens.get(b) - dens.get(a) || a.localeCompare(b));
+    const out = { dens, ranked, maxDens: ranked.length ? dens.get(ranked[0]) : 0 };
+    probed.set(rec.id, out);
+    return out;
+  };
+  // Pass 2a: records still at 19+ get a probe plus one improvement chunk on the top-ranked view
+  // (any shorter solution, not only the tier target), so a reachable 18 is not skipped.
+  for (const rec of records.filter((r) => r.bestLen >= 19).sort((a, b) => b.bestLen - a.bestLen || a.id.localeCompare(b.id))) {
+    const { ranked } = probeRec(rec);
+    const v = rec.views.find((x) => x.label === ranked[0]);
+    if (v && rec.bestLen >= 19) runConc(rec, v, 6000000, rec.bestLen - 1, rec.bestLen - 1);
+    if (conc <= 0) break;
+  }
+  // Pass 2b: hunt the tier target with progress-priority chunks on the top-ranked views.
+  for (const [minLen, stopAt] of [[18, 17], [17, 16], [16, 15]]) {
+    const tier = records.filter((r) => r.bestLen >= minLen).sort((a, b) => b.bestLen - a.bestLen || a.id.localeCompare(b.id));
+    for (const rec of tier) {
+      const { dens, ranked } = probeRec(rec);
+      const cands = ranked.slice(0, 3).map((l) => rec.views.find((x) => x.label === l)).filter(Boolean);
+      const prog = new Map(cands.map((v) => [v.label, false]));
+      while (conc > 0 && rec.bestLen > stopAt && cands.length > 0) {
+        cands.sort((a, b) => (prog.get(b.label) - prog.get(a.label)) || (dens.get(b.label) - dens.get(a.label)) || a.label.localeCompare(b.label));
+        const v = cands[0];
+        if ((v.bestNextD1 ?? 0) > 14) {
+          cands.splice(0, 1);
+          continue;
+        }
+        const res = runConc(rec, v, (v.bestNextD1 ?? 0) >= 14 ? 20000000 : 10000000, stopAt, stopAt);
+        prog.set(v.label, res.progressed);
+        if (res.nodes === 0) break;
+      }
+      if (conc <= 0) break;
+    }
+    if (conc <= 0) break;
   }
 }
 for (const rec of records) {
