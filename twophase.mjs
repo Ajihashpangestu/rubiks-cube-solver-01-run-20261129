@@ -426,6 +426,7 @@ export function solve(cube, { maxLength = 22, nodes = Infinity, first = false, m
     }
   }
 
+  const cand = new Int32Array(24 * 15 * 6);
   function phase1(depth, togo, flip, twist, slice, last) {
     if (++spent > nodes) {
       stop = true;
@@ -440,19 +441,55 @@ export function solve(cube, { maxLength = 22, nodes = Infinity, first = false, m
     const fb = flip * 18;
     const tb = twist * 18;
     const sb = slice * 18;
-    for (let k = 0; k < next.length; k++) {
+    if (orderMode !== 5) {
+      for (let k = 0, n = next.length; k < n; k++) {
+        const m = next[k];
+        const nf = TFLIP[fb + m];
+        const nt = TTWIST[tb + m];
+        const ns = TSLICE[sb + m];
+        const c = FT[(nt << 11) + nf];
+        if (c > ntogo) continue;
+        const a = SF[N_SLICE1 * nf + ns];
+        if (a > ntogo) continue;
+        const b = ST[N_SLICE1 * nt + ns];
+        if (b > ntogo) continue;
+        path[depth] = m;
+        phase1(depth + 1, ntogo, nf, nt, ns, (m / 3) | 0);
+        if (stop) return;
+      }
+      return;
+    }
+    const base = depth * 15 * 6;
+    let cn = 0;
+    for (let k = 0, n = next.length; k < n; k++) {
       const m = next[k];
       const nf = TFLIP[fb + m];
       const nt = TTWIST[tb + m];
       const ns = TSLICE[sb + m];
-      const c = FT[nt * N_FLIP + nf];
+      const c = FT[(nt << 11) + nf];
       if (c > ntogo) continue;
       const a = SF[N_SLICE1 * nf + ns];
       if (a > ntogo) continue;
       const b = ST[N_SLICE1 * nt + ns];
       if (b > ntogo) continue;
+      let d = a > b ? a : b;
+      if (c > d) d = c;
+      const key = d * 64 + a + b + c;
+      let j = cn++;
+      while (j > 0 && cand[base + (j - 1) * 6] > key) {
+        cand.copyWithin(base + j * 6, base + (j - 1) * 6, base + (j - 1) * 6 + 6);
+        j--;
+      }
+      cand[base + j * 6] = key;
+      cand[base + j * 6 + 1] = m;
+      cand[base + j * 6 + 2] = nf;
+      cand[base + j * 6 + 3] = nt;
+      cand[base + j * 6 + 4] = ns;
+    }
+    for (let k = 0; k < cn; k++) {
+      const m = cand[base + k * 6 + 1];
       path[depth] = m;
-      phase1(depth + 1, ntogo, nf, nt, ns, (m / 3) | 0);
+      phase1(depth + 1, ntogo, cand[base + k * 6 + 2], cand[base + k * 6 + 3], cand[base + k * 6 + 4], (m / 3) | 0);
       if (stop) return;
     }
   }

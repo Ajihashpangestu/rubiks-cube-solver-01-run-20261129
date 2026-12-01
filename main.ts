@@ -12,7 +12,7 @@ import { initTables, solve as baseSolve } from './twophase.mjs';
 
 const INPUT_DIR = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-const TOTAL_NODES = 105000000;
+const TOTAL_NODES = 98000000;
 const STAGE1_NODES = 60000;
 const CHUNK0 = 6000000;
 const CHUNK_MAX = 128000000;
@@ -254,6 +254,28 @@ for (const id of readdirSync(INPUT_DIR).sort()) {
   records.push({ id, ...solveCube(facelets) });
 }
 improveAll(records);
+{
+  let reserve = 18000000;
+  for (const rec of records.slice().sort((a, b) => b.bestLen - a.bestLen || a.id.localeCompare(b.id))) {
+    if (reserve <= 0) break;
+    if (rec.bestLen < 18) continue;
+    for (const label of ['inv', 'rl', 'rlinv', 'orig']) {
+      if (reserve <= 0 || rec.bestLen < 18) break;
+      const v = rec.views.find((x) => x.label === label);
+      if (!v) continue;
+      const budget = Math.min(6000000, reserve);
+      const r = baseSolve(v.vc.clone(), { maxLength: rec.bestLen - 1, nodes: budget, stopAt: 17, orderMode: 5 });
+      reserve -= r.nodes;
+      if (r.moves) {
+        const mapped = v.map(r.moves);
+        if (rec.cube.clone().apply(mapped).isSolved() && mapped.length < rec.bestLen) {
+          rec.moves = mapped;
+          rec.bestLen = mapped.length;
+        }
+      }
+    }
+  }
+}
 for (const rec of records) {
   mkdirSync(join(OUTPUT_DIR, rec.id), { recursive: true });
   writeFileSync(join(OUTPUT_DIR, rec.id, 'solution.txt'), rec.moves.map(moveName).join(' ') + '\n');
