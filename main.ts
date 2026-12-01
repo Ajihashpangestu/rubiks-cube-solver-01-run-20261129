@@ -12,12 +12,15 @@ import { initTables, solve as baseSolve } from './twophase.mjs';
 
 const INPUT_DIR = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-const TOTAL_NODES = 730000000;
-const STAGE1_NODES = 1000000;
-const DEEP_CHUNK = 46000000;
+const TOTAL_NODES = 105000000;
+const STAGE1_NODES = 60000;
+const CHUNK0 = 6000000;
+const CHUNK_MAX = 128000000;
 const DEEP_TASKS = [
   ['inv', 1], ['rl', 1], ['inv', 2], ['rlinv', 1], ['orig', 1], ['rl', 2], ['inv', 0], ['rl', 0],
-  ['mirinv', 1], ['mirrl', 1], ['fb', 1], ['fbinv', 1],
+  ['mirinv', 1], ['mirrl', 1], ['fb', 1], ['fbinv', 1], ['orig', 3], ['inv', 3], ['rl', 3], ['mir', 1],
+  ['mirinv', 3], ['fb', 3], ['orig', 4], ['inv', 4], ['rlinv', 3], ['mirrl', 3], ['fbinv', 3], ['orig', 2],
+  ['y90', 1], ['y270', 1], ['y180', 1], ['y90inv', 1], ['y270inv', 1], ['miry90', 1], ['y90', 0], ['y270', 0],
 ];
 
 function invCube(c) {
@@ -86,6 +89,9 @@ function mapMoves(moves, R) {
 const R_RL = [[0, 1, 0], [0, 0, 1], [1, 0, 0]];
 const R_FB = [[1, 0, 0], [0, 0, -1], [0, 1, 0]];
 const R_MIR = [[-1, 0, 0], [0, 1, 0], [0, 0, 1]];
+const R_Y90 = [[0, 0, -1], [0, 1, 0], [1, 0, 0]];
+const R_Y180 = [[-1, 0, 0], [0, 1, 0], [0, 0, -1]];
+const R_Y270 = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]];
 function mapMovesMirror(moves, R) {
   const Rt = [[R[0][0], R[1][0], R[2][0]], [R[0][1], R[1][1], R[2][1]], [R[0][2], R[1][2], R[2][2]]];
   return moves.map((m) => {
@@ -123,6 +129,17 @@ function solveCube(facelets) {
   addView('mirrlinv', invCube(Cube.fromFacelets(transform(mirFacelets, R_RL))), (x) => mapMovesMirror(mapMoves(invMoves(x), R_RL), R_MIR));
   addView('mirfb', Cube.fromFacelets(transform(mirFacelets, R_FB)), (x) => mapMovesMirror(mapMoves(x, R_FB), R_MIR));
   addView('mirfbinv', invCube(Cube.fromFacelets(transform(mirFacelets, R_FB))), (x) => mapMovesMirror(mapMoves(invMoves(x), R_FB), R_MIR));
+  addView('y90', Cube.fromFacelets(transform(facelets, R_Y90)), (x) => mapMoves(x, R_Y90));
+  addView('y90inv', invCube(Cube.fromFacelets(transform(facelets, R_Y90))), (x) => mapMoves(invMoves(x), R_Y90));
+  addView('y180', Cube.fromFacelets(transform(facelets, R_Y180)), (x) => mapMoves(x, R_Y180));
+  addView('y180inv', invCube(Cube.fromFacelets(transform(facelets, R_Y180))), (x) => mapMoves(invMoves(x), R_Y180));
+  addView('y270', Cube.fromFacelets(transform(facelets, R_Y270)), (x) => mapMoves(x, R_Y270));
+  addView('y270inv', invCube(Cube.fromFacelets(transform(facelets, R_Y270))), (x) => mapMoves(invMoves(x), R_Y270));
+  addView('miry90', Cube.fromFacelets(transform(mirFacelets, R_Y90)), (x) => mapMovesMirror(mapMoves(x, R_Y90), R_MIR));
+  addView('miry90inv', invCube(Cube.fromFacelets(transform(mirFacelets, R_Y90))), (x) => mapMovesMirror(mapMoves(invMoves(x), R_Y90), R_MIR));
+  addView('miry180', Cube.fromFacelets(transform(mirFacelets, R_Y180)), (x) => mapMovesMirror(mapMoves(x, R_Y180), R_MIR));
+  addView('miry270', Cube.fromFacelets(transform(mirFacelets, R_Y270)), (x) => mapMovesMirror(mapMoves(x, R_Y270), R_MIR));
+  addView('miry270inv', invCube(Cube.fromFacelets(transform(mirFacelets, R_Y270))), (x) => mapMovesMirror(mapMoves(invMoves(x), R_Y270), R_MIR));
   views.sort((a, b) => a.firstLen - b.firstLen || a.label.localeCompare(b.label));
 
   let best = null;
@@ -165,39 +182,63 @@ function improveAll(records) {
     rec.taskState = new Map();
     for (const v of rec.views) {
       if (spent >= TOTAL_NODES || rec.bestLen <= 15) break;
-      const r = baseSolve(v.vc.clone(), { maxLength: rec.bestLen - 1, nodes: Math.min(STAGE1_NODES, TOTAL_NODES - spent), minD1: v.nextD1, stopAt: 16 });
+      const r = baseSolve(v.vc.clone(), { maxLength: rec.bestLen - 1, nodes: Math.min(STAGE1_NODES, TOTAL_NODES - spent), minD1: v.nextD1, stopAt: 15 });
       spent += r.nodes;
       applyResult(rec, v, r);
     }
   }
+  const buildTasks = (rec) => {
+    const tasks = [];
+    for (const [label, om] of DEEP_TASKS) {
+      const v = rec.views.find((x) => x.label === label);
+      if (v) tasks.push({ key: label + ':' + om, make: () => v.vc.clone(), map: { fn: v.map }, om, chunk0: CHUNK0 });
+    }
+    return tasks;
+  };
+  for (const rec of records) rec.tasks = buildTasks(rec);
+  const runTask = (rec, task, stopAt) => {
+    const st = rec.taskState.get(task.key) ?? { nextD1: 0, done: false, chunk: task.chunk0 };
+    if (st.done || spent >= TOTAL_NODES) return false;
+    const budget = Math.min(st.chunk, TOTAL_NODES - spent);
+    const r = baseSolve(task.make(), { maxLength: rec.bestLen - 1 - (task.map.pre ?? 0), nodes: budget, minD1: st.nextD1, stopAt: stopAt - (task.map.pre ?? 0), orderMode: task.om });
+    spent += r.nodes;
+    if (r.exhausted) st.done = true;
+    else {
+      if (r.completedD1 < st.nextD1) st.chunk = Math.min(st.chunk * 2, CHUNK_MAX);
+      st.nextD1 = Math.max(st.nextD1, r.completedD1 + 1);
+    }
+    rec.taskState.set(task.key, st);
+    if (r.moves) {
+      const full = task.map.pre ? [task.map.preMove, ...r.moves] : r.moves;
+      const mapped = task.map.fn(full);
+      if (rec.cube.clone().apply(mapped).isSolved() && mapped.length < rec.bestLen) {
+        rec.moves = mapped;
+        rec.bestLen = mapped.length;
+      }
+    }
+    return true;
+  };
   while (spent < TOTAL_NODES) {
-    const hard = records.filter((r) => r.bestLen >= 18).sort((a, b) => b.bestLen - a.bestLen || a.id.localeCompare(b.id));
+    let hard = records.filter((r) => r.bestLen >= 18).sort((a, b) => b.bestLen - a.bestLen || a.id.localeCompare(b.id));
+    let stopAt = 17;
+    if (hard.length === 0) {
+      hard = records.filter((r) => r.bestLen >= 17).sort((a, b) => b.bestLen - a.bestLen || a.id.localeCompare(b.id));
+      stopAt = 16;
+    }
+    if (hard.length === 0) {
+      hard = records.filter((r) => r.bestLen >= 16).sort((a, b) => b.bestLen - a.bestLen || a.id.localeCompare(b.id));
+      stopAt = 15;
+    }
     if (hard.length === 0) break;
     let progressed = false;
-    for (let ti = 0; ti < DEEP_TASKS.length; ti++) {
-      const [label, om] = DEEP_TASKS[ti];
-      const rot = hard.length ? ti % hard.length : 0;
-      const ordered = hard.slice(rot).concat(hard.slice(0, rot));
-      for (const rec of ordered) {
-        if (spent >= TOTAL_NODES || rec.bestLen <= 17) continue;
-        const v = rec.views.find((x) => x.label === label);
-        if (!v) continue;
-        const key = label + ':' + om;
-        const st = rec.taskState.get(key) ?? { nextD1: 0, done: false };
-        if (st.done) continue;
-        const r = baseSolve(v.vc.clone(), { maxLength: rec.bestLen - 1, nodes: Math.min(DEEP_CHUNK, TOTAL_NODES - spent), minD1: st.nextD1, stopAt: 17, orderMode: om });
-        spent += r.nodes;
-        if (r.exhausted) st.done = true;
-        else st.nextD1 = Math.max(st.nextD1, r.completedD1 + 1);
-        rec.taskState.set(key, st);
-        if (r.moves) {
-          const mapped = v.map(r.moves);
-          if (rec.cube.clone().apply(mapped).isSolved() && mapped.length < rec.bestLen) {
-            rec.moves = mapped;
-            rec.bestLen = mapped.length;
-          }
-        }
-        progressed = true;
+    const taskCount = Math.max(...hard.map((r) => r.tasks.length));
+    for (let ti = 0; ti < taskCount; ti++) {
+      for (let k = 0; k < hard.length; k++) {
+        const rec = hard[(ti + k) % hard.length];
+        if (spent >= TOTAL_NODES) break;
+        if (rec.bestLen <= stopAt) continue;
+        const task = rec.tasks[ti];
+        if (task && runTask(rec, task, stopAt)) progressed = true;
       }
       if (spent >= TOTAL_NODES) break;
     }

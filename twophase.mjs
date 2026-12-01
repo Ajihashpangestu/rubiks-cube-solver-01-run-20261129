@@ -326,8 +326,10 @@ export function initTables() {
  */
 const NEXT1R = NEXT1.map((a) => a.slice().reverse());
 const NEXT1H = NEXT1.map((a) => a.slice().sort((x, y) => ((x % 3) - (y % 3)) || (x - y)));
+const NEXT1P3 = NEXT1.map((a) => a.slice().sort((x, y) => (((x * 7) % 18) - ((y * 7) % 18)) || (x - y)));
+const NEXT1P4 = NEXT1.map((a) => a.slice().sort((x, y) => (((x * 11) % 18) - ((y * 11) % 18)) || (x - y)));
 export function solve(cube, { maxLength = 22, nodes = Infinity, first = false, minD1 = 0, stopAt = 0, orderMode = 0 } = {}) {
-  const NEXT1O = orderMode === 1 ? NEXT1R : orderMode === 2 ? NEXT1H : NEXT1;
+  const NEXT1O = orderMode === 1 ? NEXT1R : orderMode === 2 ? NEXT1H : orderMode === 3 ? NEXT1P3 : orderMode === 4 ? NEXT1P4 : NEXT1;
   initTables();
   const flip0 = COORD.flip.get(cube);
   const twist0 = COORD.twist.get(cube);
@@ -352,9 +354,24 @@ export function solve(cube, { maxLength = 22, nodes = Infinity, first = false, m
   const TUR = T.URtoDF;
   const TUF = T.URFtoDLF;
   const TFR = T.FRtoBR;
-  const dist1 = (flip, twist, slice) => Math.max(SF[N_SLICE1 * flip + slice], ST[N_SLICE1 * twist + slice], FT[twist * N_FLIP + flip]);
-  const dist2 = (urtodf, urftodlf, frtobr, parity) =>
-    Math.max(PA[(N_SLICE2 * urtodf + frtobr) * 2 + parity], PB[(N_SLICE2 * urftodlf + frtobr) * 2 + parity]);
+  const TFLIP = T.flip;
+  const TTWIST = T.twist;
+  const TSLICE = T.sliceMove;
+
+  const TURUL = T.URtoUL;
+  const TUBDF = T.UBtoDF;
+  const TMERGE = T.merge;
+  const dist1 = (flip, twist, slice) => {
+    const a = SF[N_SLICE1 * flip + slice];
+    const b = ST[N_SLICE1 * twist + slice];
+    const c = FT[twist * N_FLIP + flip];
+    return a > b ? (a > c ? a : c) : (b > c ? b : c);
+  };
+  const dist2 = (urtodf, urftodlf, frtobr, parity) => {
+    const a = PA[(N_SLICE2 * urtodf + frtobr) * 2 + parity];
+    const b = PB[(N_SLICE2 * urftodlf + frtobr) * 2 + parity];
+    return a > b ? a : b;
+  };
 
   function phase2(depth, togo, urtodf, urftodlf, frtobr, parity, last) {
     if (++spent > nodes) {
@@ -370,7 +387,10 @@ export function solve(cube, { maxLength = 22, nodes = Infinity, first = false, m
       const cf = TUF[urftodlf * 18 + m];
       const cs = TFR[frtobr * 18 + m];
       const cp = PARITY_MOVE[parity][m];
-      if (Math.max(PA[(N_SLICE2 * cu + cs) * 2 + cp], PB[(N_SLICE2 * cf + cs) * 2 + cp]) > ntogo) continue;
+      const pa = PA[(N_SLICE2 * cu + cs) * 2 + cp];
+      if (pa > ntogo) continue;
+      const pb = PB[(N_SLICE2 * cf + cs) * 2 + cp];
+      if (pb > ntogo) continue;
       path[depth] = m;
       if (phase2(depth + 1, ntogo, cu, cf, cs, cp, (m / 3) | 0)) return true;
       if (stop) return false;
@@ -386,13 +406,13 @@ export function solve(cube, { maxLength = 22, nodes = Infinity, first = false, m
     let ubtodf = ubtodf0;
     for (let i = 0; i < d1; i++) {
       const m = path[i];
-      urftodlf = T.URFtoDLF[urftodlf * 18 + m];
-      frtobr = T.FRtoBR[frtobr * 18 + m];
+      urftodlf = TUF[urftodlf * 18 + m];
+      frtobr = TFR[frtobr * 18 + m];
       parity = PARITY_MOVE[parity][m];
-      urtoul = T.URtoUL[urtoul * 18 + m];
-      ubtodf = T.UBtoDF[ubtodf * 18 + m];
+      urtoul = TURUL[urtoul * 18 + m];
+      ubtodf = TUBDF[ubtodf * 18 + m];
     }
-    const urtodf = T.merge[urtoul * 336 + ubtodf];
+    const urtodf = TMERGE[urtoul * 336 + ubtodf];
     const last = d1 === 0 ? 6 : (path[d1 - 1] / 3) | 0;
     const d2min = dist2(urtodf, urftodlf, frtobr, parity);
     for (let d2 = d2min; d1 + d2 < bestLen; d2++) {
@@ -415,12 +435,24 @@ export function solve(cube, { maxLength = 22, nodes = Infinity, first = false, m
       if (dist1(flip, twist, slice) === 0 && (depth === 0 || !IN_MOVES2[path[depth - 1]])) startPhase2(depth);
       return;
     }
-    if (dist1(flip, twist, slice) > togo) return;
     const next = NEXT1O[last];
+    const ntogo = togo - 1;
+    const fb = flip * 18;
+    const tb = twist * 18;
+    const sb = slice * 18;
     for (let k = 0; k < next.length; k++) {
       const m = next[k];
+      const nf = TFLIP[fb + m];
+      const nt = TTWIST[tb + m];
+      const ns = TSLICE[sb + m];
+      const c = FT[nt * N_FLIP + nf];
+      if (c > ntogo) continue;
+      const a = SF[N_SLICE1 * nf + ns];
+      if (a > ntogo) continue;
+      const b = ST[N_SLICE1 * nt + ns];
+      if (b > ntogo) continue;
       path[depth] = m;
-      phase1(depth + 1, togo - 1, T.flip[flip * 18 + m], T.twist[twist * 18 + m], T.sliceMove[slice * 18 + m], (m / 3) | 0);
+      phase1(depth + 1, ntogo, nf, nt, ns, (m / 3) | 0);
       if (stop) return;
     }
   }
